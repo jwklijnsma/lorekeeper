@@ -1,0 +1,29 @@
+# lorekeeper with Docker under systemd: /etc/systemd/system/lorekeeper.service
+#
+#   install -d /etc/lorekeeper && cp lorekeeper.env.example /etc/lorekeeper/lorekeeper.env
+#   echo "LOREKEEPER_WEB_TOKEN=$(openssl rand -hex 24)" >> /etc/lorekeeper/lorekeeper.env && chmod 600 /etc/lorekeeper/lorekeeper.env
+#   cp ../../examples/lorekeeper.yml /etc/lorekeeper/lorekeeper.yml     # edit the sources
+#   systemctl daemon-reload && systemctl enable --now lorekeeper
+
+[Unit]
+Description=lorekeeper: private AI knowledge base on a local Ollama model
+Documentation=https://jwklijnsma.github.io/lorekeeper/
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+ExecStartPre=-/usr/bin/docker rm -f lorekeeper
+ExecStartPre=/usr/bin/docker pull ghcr.io/jwklijnsma/lorekeeper:latest
+ExecStart=/usr/bin/docker run --rm --name lorekeeper \
+  -p 127.0.0.1:8770:8770 --add-host=host.docker.internal:host-gateway \
+  --env-file /etc/lorekeeper/lorekeeper.env \
+  -v /etc/lorekeeper/lorekeeper.yml:/config/lorekeeper.yml:ro \
+  -v lorekeeper-data:/data \
+  -v /srv/git:/repos:ro -v /srv/docs:/docs:ro \
+  ghcr.io/jwklijnsma/lorekeeper:latest
+ExecStop=/usr/bin/docker stop -t 30 lorekeeper
+
+[Install]
+WantedBy=multi-user.target

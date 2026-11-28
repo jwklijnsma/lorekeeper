@@ -1,0 +1,40 @@
+# lorekeeper as a rootful Podman Quadlet: /etc/containers/systemd/lorekeeper.container
+#
+#   openssl rand -hex 24 | tr -d '\n' | podman secret create lorekeeper-token -
+#   install -d /etc/lorekeeper && cp lorekeeper.env.example /etc/lorekeeper/lorekeeper.env
+#   cp ../../examples/lorekeeper.yml /etc/lorekeeper/lorekeeper.yml     # edit the sources
+#   systemctl daemon-reload && systemctl start lorekeeper
+
+[Unit]
+Description=lorekeeper: private AI knowledge base on a local Ollama model
+Documentation=https://jwklijnsma.github.io/lorekeeper/
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=lorekeeper
+Image=ghcr.io/jwklijnsma/lorekeeper:latest
+AutoUpdate=registry
+PublishPort=127.0.0.1:8770:8770
+Volume=/etc/lorekeeper/lorekeeper.yml:/config/lorekeeper.yml:ro,z
+Volume=lorekeeper-data:/data:U
+# What to index; change to where your repos and documents live.
+Volume=/srv/git:/repos:ro,z
+Volume=/srv/docs:/docs:ro,z
+User=1000
+Group=0
+Secret=lorekeeper-token,type=env,target=LOREKEEPER_WEB_TOKEN
+EnvironmentFile=/etc/lorekeeper/lorekeeper.env
+Environment=OLLAMA_HOST=http://host.containers.internal:11434
+NoNewPrivileges=true
+DropCapability=all
+HealthCmd=python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8770/healthz', timeout=4)"
+HealthInterval=30s
+StopSignal=SIGINT
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

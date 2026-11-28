@@ -1,0 +1,61 @@
+# lorekeeper configuration. `lorekeeper index` reads every source below, `lorekeeper ask` answers
+# from them. Strings may use ${VAR} / ${VAR:-default} for secrets.
+
+ollama:
+  host: ${OLLAMA_HOST:-http://localhost:11434}
+  chat_model: qwen2.5:14b          # answers; any instruct model
+  embed_model: nomic-embed-text    # search; `ollama pull nomic-embed-text`
+  num_ctx: 16384
+
+# index.db and git clones live here
+data_dir: ~/.local/share/lorekeeper
+
+retrieval:
+  top_k: 8            # chunks given to the model
+  max_per_doc: 3      # at most this many chunks from one file
+
+sources:
+  # OpenShift documentation, straight from the AsciiDoc sources.
+  - name: openshift-docs
+    type: git
+    url: https://github.com/openshift/openshift-docs.git
+    branch: enterprise-4.18
+    sparse: [networking, installing, nodes, storage, security, authentication, post_installation_configuration]
+    include: ["**/*.adoc"]
+    tags: [openshift, redhat]
+
+  # Red Hat knowledge base articles you saved (HTML or PDF, "Save page as" works).
+  - name: redhat-kb
+    type: dir
+    path: ~/Documents/redhat-kb
+    tags: [redhat]
+
+  # Or fetch articles directly. The portal needs your login for most solutions:
+  # copy the Cookie header from your browser into REDHAT_COOKIE.
+  # - name: redhat-kb-web
+  #   type: web
+  #   urls:
+  #     - https://access.redhat.com/solutions/6984045
+  #   headers:
+  #     Cookie: ${REDHAT_COOKIE:-}
+  #   tags: [redhat]
+
+  # Every git repository in a folder (respects .gitignore). Ansible playbooks and Helm
+  # charts in them are recognised and chunked per play/task and per template.
+  - name: git
+    type: repos
+    path: ~/git
+    tags: [code]
+
+  # A single repo straight from a remote.
+  # - name: infra
+  #   type: git
+  #   url: git@github.com:jwklijnsma/infra.git
+  #   branch: main
+  #   tags: [homelab, ansible]
+
+  # Homelab documentation (MkDocs, Obsidian, plain Markdown ...).
+  - name: homelab
+    type: dir
+    path: ~/Documents/homelab
+    tags: [homelab]

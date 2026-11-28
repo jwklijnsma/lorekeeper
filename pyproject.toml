@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lorekeeper"
+dynamic = ["version"]
+description = "Private AI knowledge base: index your docs, repos, playbooks and charts, ask questions answered by a local Ollama model"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jan Wiebe Klijnsma" }]
+dependencies = ["PyYAML>=6.0", "requests>=2.31", "numpy>=1.24"]
+
+[project.optional-dependencies]
+pdf = ["pypdf>=4.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+lorekeeper = "lorekeeper.cli:main"
+
+[tool.setuptools.dynamic]
+# Single source of truth: the release workflow bumps __version__ only.
+version = { attr = "lorekeeper.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"lorekeeper.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
