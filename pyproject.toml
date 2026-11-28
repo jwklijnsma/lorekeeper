@@ -13,6 +13,12 @@ license-files = ["LICENSE"]
 authors = [{ name = "Jan Wiebe Klijnsma" }]
 dependencies = ["PyYAML>=6.0", "requests>=2.31", "numpy>=1.24"]
 
+[project.urls]
+Homepage = "https://github.com/jwklijnsma/lorekeeper"
+Documentation = "https://jwklijnsma.github.io/lorekeeper/"
+Issues = "https://github.com/jwklijnsma/lorekeeper/issues"
+Container = "https://github.com/jwklijnsma/lorekeeper/pkgs/container/lorekeeper"
+
 [project.optional-dependencies]
 pdf = ["pypdf>=4.0"]
 dev = ["pytest>=8"]
