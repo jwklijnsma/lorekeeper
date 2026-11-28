@@ -1,0 +1,177 @@
+name: docker
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+  # Called by the release workflow: a tag pushed with GITHUB_TOKEN does not start
+  # other workflows, so the release builds its image through this instead.
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref or commit to build
+        type: string
+        required: true
+      version:
+        description: Release version X.Y.Z, tagged as X.Y.Z and X.Y
+        type: string
+        required: false
+      dry_run:
+        description: Build and test, push nothing
+        type: boolean
+        default: false
+
+concurrency:
+  group: docker-${{ inputs.ref || github.ref }}
+  # Never cancel a publish half-way; superseded PR runs can go.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/lorekeeper
+  PLATFORMS: linux/amd64,linux/arm64
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      # The commit actually checked out; github.sha is the caller's when this is called.
+      - id: rev
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=v${{ inputs.version }},enable=${{ inputs.version != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ inputs.version }},enable=${{ inputs.version != '' }}
+            type=raw,value=sha-${{ steps.rev.outputs.short }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
+
+      # 1. Build for amd64 only and load it, so the smoke test runs the real image.
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: lorekeeper:test
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ steps.rev.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test - index, ask and the web UI
+        run: |
+          set -euo pipefail
+          docker run --rm lorekeeper:test --version
+          python3 tests/mock_ollama.py 11434 &
+          sleep 1
+          cp -r examples/sample-docs "$RUNNER_TEMP/sample"
+          mkdir -p "$RUNNER_TEMP/data" && chmod 777 "$RUNNER_TEMP/data"
+          run=(docker run --rm --add-host=host.docker.internal:host-gateway
+               -v "$PWD/examples/sample.yml:/config/lorekeeper.yml:ro"
+               -v "$RUNNER_TEMP/sample:/docs/sample:ro" -v "$RUNNER_TEMP/data:/data")
+          "${run[@]}" lorekeeper:test doctor || true
+          "${run[@]}" lorekeeper:test index
+          "${run[@]}" lorekeeper:test ask --json "when do backups run" | tee "$RUNNER_TEMP/answer.json"
+          python3 - "$RUNNER_TEMP/answer.json" <<'PY'
+          import json, sys
+          a = json.load(open(sys.argv[1]))
+          assert a["sources"][0]["path"] == "backup.md", a["sources"]
+          assert "[1]" in a["answer"], a["answer"]
+          PY
+
+          docker run -d --name lorekeeper -p 127.0.0.1:8770:8770 --add-host=host.docker.internal:host-gateway \
+            --health-interval=2s --health-start-period=2s -e LOREKEEPER_WEB_TOKEN=ci-token \
+            -v "$PWD/examples/sample.yml:/config/lorekeeper.yml:ro" \
+            -v "$RUNNER_TEMP/sample:/docs/sample:ro" -v "$RUNNER_TEMP/data:/data" lorekeeper:test
+          for _ in $(seq 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' lorekeeper)" = healthy ] && break
+            sleep 1
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' lorekeeper)" = healthy
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8770/api/info)" = 401
+          curl -fsS -H "Authorization: Bearer ci-token" http://127.0.0.1:8770/api/info | grep -q '"sample"'
+          curl -fsS -N -H "Authorization: Bearer ci-token" -H "X-Lorekeeper: 1" -H "Content-Type: application/json" \
+            -d '{"question":"how do I restore a file"}' http://127.0.0.1:8770/api/ask | tee /dev/stderr | grep -q "event: done"
+          docker stop -t 15 lorekeeper
+          test "$(docker inspect -f '{{.State.ExitCode}}' lorekeeper)" = 0
+
+      - name: Container logs
+        if: always()
+        run: docker logs lorekeeper 2>&1 || true
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && !inputs.dry_run
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 2. Multi-arch build (amd64 comes from the cache above); pushed except on PRs and dry runs.
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ steps.rev.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
+
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        run: |
+          {
+            if [ "${{ inputs.dry_run }}" = true ]; then echo "### Dry run: built, not pushed"; else echo "### Published"; fi
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

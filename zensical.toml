@@ -1,0 +1,97 @@
+# lorekeeper documentation - built with Zensical (https://zensical.org)
+#   pip install -r requirements-docs.txt
+#   zensical serve            # preview on http://localhost:8000
+#   zensical build --strict   # what CI runs
+
+[project]
+site_name = "lorekeeper"
+site_description = "A private AI knowledge base: ask your OpenShift docs, Red Hat articles, repos, playbooks, charts and homelab notes, answered by a local Ollama model"
+site_url = "https://jwklijnsma.github.io/lorekeeper/"
+repo_url = "https://github.com/jwklijnsma/lorekeeper"
+repo_name = "jwklijnsma/lorekeeper"
+edit_uri = "edit/main/docs/"
+copyright = "lorekeeper - no document leaves your network"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    { "Install" = "getting-started/install.md" },
+    { "Quick start" = "getting-started/quickstart.md" },
+  ] },
+  { "Sources" = [
+    { "OpenShift documentation" = "sources/openshift.md" },
+    { "Red Hat knowledge base" = "sources/redhat-kb.md" },
+    { "Git, Ansible and Helm" = "sources/git.md" },
+    { "Homelab documentation" = "sources/homelab.md" },
+  ] },
+  { "Use" = [
+    { "Ask, chat and search" = "usage/ask.md" },
+    { "Web UI" = "usage/web-ui.md" },
+    { "JSON API" = "usage/api.md" },
+  ] },
+  { "Deploy" = [
+    { "Docker" = "deploy/docker.md" },
+    { "systemd service" = "deploy/systemd.md" },
+  ] },
+  { "Models and tuning" = "models.md" },
+  { "Troubleshooting" = "troubleshooting.md" },
+  { "Reference" = [
+    { "Configuration" = "reference/configuration.md" },
+    { "Commands" = "reference/cli.md" },
+  ] },
+  { "Development" = [
+    { "Contributing" = "development/contributing.md" },
+    { "Releasing" = "development/releasing.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.code.annotate",
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+]
+
+[project.theme.icon]
+logo = "material/book-search"
+repo = "fontawesome/brands/github"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "black"
+accent = "red"
+toggle.icon = "material/weather-night"
+toggle.name = "Dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "black"
+accent = "red"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.snippets = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]

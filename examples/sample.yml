@@ -1,0 +1,9 @@
+# Used by the docker workflow's smoke test: the sample folder mounted at /docs/sample.
+ollama:
+  chat_model: mock-chat
+  embed_model: mock-embed
+sources:
+  - name: sample
+    type: dir
+    path: /docs/sample
+    tags: [homelab]

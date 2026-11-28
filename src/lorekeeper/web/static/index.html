@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lorekeeper</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand"><img src="/static/favicon.svg" alt=""> lorekeeper <span id="ver"></span></div>
+    <div id="health" class="health"></div>
+
+    <section>
+      <h3>Search in</h3>
+      <div id="tags" class="chips"></div>
+      <div id="sources" class="sources"></div>
+      <label class="kind">Kind
+        <select id="kind">
+          <option value="">all</option>
+          <option>markdown</option><option>asciidoc</option><option>html</option><option>pdf</option>
+          <option>ansible</option><option>helm</option><option>kubernetes</option><option>yaml</option>
+          <option>code</option><option>config</option><option>rst</option><option>text</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h3>Index</h3>
+      <div id="stats" class="muted"></div>
+      <div class="row">
+        <button id="reindex" class="btn">Update index</button>
+        <button id="cancel" class="btn ghost" hidden>Stop</button>
+      </div>
+      <pre id="joblog" class="joblog" hidden></pre>
+    </section>
+  </aside>
+
+  <main>
+    <header>
+      <div class="mode">
+        <button data-mode="ask" class="on">Ask</button>
+        <button data-mode="search">Search only</button>
+      </div>
+      <button id="new" class="btn ghost">New chat</button>
+    </header>
+    <div id="thread">
+      <div id="empty" class="empty">
+        <h1>Ask your own documents</h1>
+        <p>Answers come from your OpenShift docs, Red Hat articles, repositories, playbooks, charts and
+          homelab notes, with the passages they are based on. Nothing leaves your network.</p>
+        <div class="examples">
+          <button>How do I add a worker node to an OpenShift cluster?</button>
+          <button>Which Ansible roles configure chrony?</button>
+          <button>What values does our ingress Helm chart expose?</button>
+          <button>How is the homelab backup set up?</button>
+        </div>
+      </div>
+    </div>
+    <form id="ask">
+      <textarea id="q" rows="1" placeholder="Ask a question… (Enter sends, Shift+Enter new line)" autofocus></textarea>
+      <button id="send" class="btn">Ask</button>
+    </form>
+  </main>
+</div>
+
+<dialog id="docview">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2 id="doctitle"></h2>
+  <div id="docmeta" class="muted"></div>
+  <div id="docbody"></div>
+</dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>
