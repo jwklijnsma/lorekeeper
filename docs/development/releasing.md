@@ -33,6 +33,7 @@ shows the release notes it would use in the run summary. If you ever push a
 | When | What |
 |---|---|
 | One of your pull requests is merged into `main` | A release right away. Bot PRs (Renovate, Dependabot) don't start one |
+| You push straight to `main` | A patch release right away. Pushes that only touch the docs don't; `[no-release]` in the commit message skips it |
 | Every Monday at 05:23 UTC | A release of whatever was merged since the last one, such as automerged dependency updates |
 
 Nothing happens when `main` has no commits since the last tag, so a quiet week
