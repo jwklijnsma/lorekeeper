@@ -104,11 +104,18 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm lorekeeper:test --version
-          python3 tests/mock_ollama.py 11434 &
-          sleep 1
+          # The fake Ollama runs in a container on a private network under the name the
+          # sample config uses, so this works the same on GitHub-hosted and self-hosted
+          # runners (where the job and the Docker daemon may not share a network).
+          docker rm -f lorekeeper lorekeeper-ollama >/dev/null 2>&1 || true
+          docker network rm lorekeeper-ci >/dev/null 2>&1 || true
+          docker network create lorekeeper-ci >/dev/null
+          docker run -d --name lorekeeper-ollama --network lorekeeper-ci --network-alias host.docker.internal \
+            -v "$PWD/tests/mock_ollama.py:/mock_ollama.py:ro" --entrypoint python lorekeeper:test /mock_ollama.py 11434
+          docker run --rm -v "$RUNNER_TEMP:/t" --user 0 --entrypoint sh lorekeeper:test -c "rm -rf /t/sample /t/data" || true
           cp -r examples/sample-docs "$RUNNER_TEMP/sample"
           mkdir -p "$RUNNER_TEMP/data" && chmod 777 "$RUNNER_TEMP/data"
-          run=(docker run --rm --add-host=host.docker.internal:host-gateway
+          run=(docker run --rm --network lorekeeper-ci
                -v "$PWD/examples/sample.yml:/config/lorekeeper.yml:ro"
                -v "$RUNNER_TEMP/sample:/docs/sample:ro" -v "$RUNNER_TEMP/data:/data")
           "${run[@]}" lorekeeper:test doctor || true
@@ -121,7 +128,7 @@ jobs:
           assert "[1]" in a["answer"], a["answer"]
           PY
 
-          docker run -d --name lorekeeper -p 127.0.0.1:8770:8770 --add-host=host.docker.internal:host-gateway \
+          docker run -d --name lorekeeper -p 127.0.0.1:8770:8770 --network lorekeeper-ci \
             --health-interval=2s --health-start-period=2s -e LOREKEEPER_WEB_TOKEN=ci-token \
             -v "$PWD/examples/sample.yml:/config/lorekeeper.yml:ro" \
             -v "$RUNNER_TEMP/sample:/docs/sample:ro" -v "$RUNNER_TEMP/data:/data" lorekeeper:test
@@ -136,6 +143,8 @@ jobs:
             -d '{"question":"how do I restore a file"}' http://127.0.0.1:8770/api/ask | tee /dev/stderr | grep -q "event: done"
           docker stop -t 15 lorekeeper
           test "$(docker inspect -f '{{.State.ExitCode}}' lorekeeper)" = 0
+          docker rm -f lorekeeper-ollama >/dev/null
+          docker network rm lorekeeper-ci >/dev/null
 
       - name: Container logs
         if: always()
