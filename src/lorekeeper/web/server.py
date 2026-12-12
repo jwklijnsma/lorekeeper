@@ -24,12 +24,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, urlparse
 
+import requests
+
 from lorekeeper import __version__
 from lorekeeper.config import Config
 from lorekeeper.indexer import Indexer
 from lorekeeper.ollama import OllamaClient, OllamaError
 from lorekeeper.rag import RAG, citation
 from lorekeeper.store import Store
+from lorekeeper.web.oidc import OIDC, OIDCError
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 COOKIE = "lorekeeper_token"
@@ -133,13 +136,48 @@ def make_handler(app: App):
 
         # -- helpers ----------------------------------------------------------
         def _authed(self) -> bool:
-            if not app.token:
+            if self._oidc_user():
                 return True
+            if not app.token:
+                return getattr(app, "oidc", None) is None   # SSO only: no token to fall back on
             h = self.headers.get("Authorization", "")
             if h.startswith("Bearer ") and hmac.compare_digest(h[7:].strip(), app.token):
                 return True
             ck = SimpleCookie(self.headers.get("Cookie", ""))
             return COOKIE in ck and hmac.compare_digest(ck[COOKIE].value, app.token)
+
+        # -- single sign-on (optional OIDC, see oidc.py) -------------------------
+        def _sid(self) -> str | None:
+            oidc = getattr(app, "oidc", None)
+            if oidc is None:
+                return None
+            ck = SimpleCookie(self.headers.get("Cookie", ""))
+            return ck[oidc.cookie].value if oidc.cookie in ck else None
+
+        def _oidc_user(self) -> str | None:
+            oidc = getattr(app, "oidc", None)
+            return oidc.user(self._sid()) if oidc is not None else None
+
+        def _auth_route(self, path: str, qs: dict):
+            oidc = getattr(app, "oidc", None)
+            if oidc is None:
+                return self._send(404, b"single sign-on is not configured", "text/plain")
+            try:
+                if path == "/auth/login":
+                    nxt = (qs.get("next") or ["/"])[0]
+                    return self._send(302, b"", "text/plain", {"Location": oidc.login_url(nxt)})
+                if path == "/auth/callback":
+                    sid, nxt = oidc.callback({k: v[0] for k, v in qs.items()})
+                    return self._send(302, b"", "text/plain",
+                                      {"Location": nxt, "Set-Cookie": oidc.cookie_header(sid)})
+                where = oidc.logout(self._sid())
+                return self._send(302, b"", "text/plain",
+                                  {"Location": where, "Set-Cookie": oidc.cookie_header("", 0)})
+            except OIDCError as exc:
+                return self._send(403, f"login failed: {exc}\n".encode(), "text/plain; charset=utf-8")
+            except (requests.RequestException, ValueError, KeyError):   # provider down or garbage
+                return self._send(502, b"login failed: the identity provider did not answer\n",
+                                  "text/plain; charset=utf-8")
 
         def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
             self.send_response(code)
@@ -176,6 +214,8 @@ def make_handler(app: App):
             u = urlparse(self.path)
             qs = parse_qs(u.query)
             try:
+                if u.path in ("/auth/login", "/auth/callback", "/auth/logout"):
+                    return self._auth_route(u.path, qs)
                 if u.path in ("/", "/index.html"):
                     tok = (qs.get("token") or [""])[0]
                     if app.token and tok:
@@ -185,6 +225,8 @@ def make_handler(app: App):
                                 "Set-Cookie": f"{COOKIE}={app.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"})
                         return self._send(401, b"wrong token", "text/plain")
                     if not self._authed():
+                        if getattr(app, "oidc", None) is not None and "local" not in qs:
+                            return self._send(302, b"", "text/plain", {"Location": "/auth/login"})
                         return self._send(401, LOGIN.encode(), "text/html; charset=utf-8")
                     return self._send(200, (static / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if u.path.startswith("/static/"):
@@ -307,11 +349,19 @@ button{padding:8px 14px;border-radius:6px;border:0;background:#c33;color:#fff}</
 def serve(cfg: Config, store: Store, client: OllamaClient, *, bind: str = "127.0.0.1", port: int = 8770,
           open_browser: bool = False, reindex_every: int = 0, no_auth: bool = False) -> int:
     token = os.environ.get("LOREKEEPER_WEB_TOKEN", "")
-    if bind not in LOCAL and not token and not no_auth:
+    try:
+        oidc = OIDC.from_env("LOREKEEPER", "lorekeeper_session")
+    except (OIDCError, OSError) as exc:
+        print(f"error: single sign-on: {exc}", file=sys.stderr)
+        return 2
+    if bind not in LOCAL and not token and not no_auth and not oidc:
         print(f"lorekeeper: refusing to listen on {bind} without LOREKEEPER_WEB_TOKEN (or pass --no-auth)",
               file=sys.stderr)
         return 2
     app = App(cfg, store, client, token)
+    app.oidc = oidc
+    if oidc:
+        print(f"single sign-on: {oidc.issuer} (login at {oidc.public_url}/auth/login)", file=sys.stderr)
     httpd = ThreadingHTTPServer((bind, port), make_handler(app))
     httpd.daemon_threads = True
     url = f"http://{'localhost' if bind in LOCAL or bind == '0.0.0.0' else bind}:{port}/"
