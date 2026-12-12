@@ -34,25 +34,3 @@ than `127.0.0.1` (`OLLAMA_HOST=0.0.0.0` in its service). Elsewhere: `-e OLLAMA_H
 
 The container runs as UID 1000, group 0, and works with any UID (`--user`, OpenShift's
 restricted SCC). For SSH git remotes mount a key and set `GIT_SSH_COMMAND`.
-
-## Single sign-on (OIDC)
-
-With an OpenID Connect provider such as authentik, the browser logs in there instead of with
-the access token. Create an OAuth2/OIDC application (confidential client, redirect URI
-`<public URL>/auth/callback`, scopes `openid profile email`) and set:
-
-| Variable | Value |
-|---|---|
-| `LOREKEEPER_OIDC_ISSUER` | issuer URL, e.g. `https://auth.example.com/application/o/lorekeeper/` |
-| `LOREKEEPER_OIDC_CLIENT_ID` | client ID |
-| `LOREKEEPER_OIDC_CLIENT_SECRET` | client secret, or `LOREKEEPER_OIDC_CLIENT_SECRET_FILE` with a path |
-| `LOREKEEPER_PUBLIC_URL` | the URL users open, e.g. `https://lorekeeper.example.com` |
-| `LOREKEEPER_OIDC_ALLOWED_GROUPS` | optional: comma-separated groups (`groups` claim) that may log in |
-| `LOREKEEPER_OIDC_SESSION_HOURS` | optional, default 12 |
-
-A browser without a session goes to `/auth/login` and comes back logged in (HttpOnly,
-SameSite=Lax session cookie); `/auth/logout` ends it. The access token keeps working for
-scripts (`Authorization: Bearer`) and the `/?token=` link; `/?local=1` shows the token form.
-Sessions live in memory, so after a restart the next visit logs in again. The login is the
-authorization code flow with PKCE, `state` and `nonce`; issuer, audience, expiry and nonce of
-the ID token are checked.
