@@ -32,6 +32,7 @@ from lorekeeper.indexer import Indexer
 from lorekeeper.ollama import OllamaClient, OllamaError
 from lorekeeper.rag import RAG, citation
 from lorekeeper.store import Store
+from lorekeeper.web import netacl
 from lorekeeper.web.oidc import OIDC, OIDCError
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
@@ -142,9 +143,19 @@ def make_handler(app: App):
                 return getattr(app, "oidc", None) is None   # SSO only: no token to fall back on
             h = self.headers.get("Authorization", "")
             if h.startswith("Bearer ") and hmac.compare_digest(h[7:].strip(), app.token):
-                return True
+                return self._ip_ok()
+            if self._sso_on():  # the cookie belongs to the token login of the web page, which is off with SSO
+                return False
             ck = SimpleCookie(self.headers.get("Cookie", ""))
-            return COOKIE in ck and hmac.compare_digest(ck[COOKIE].value, app.token)
+            return COOKIE in ck and hmac.compare_digest(ck[COOKIE].value, app.token) and self._ip_ok()
+
+        def _sso_on(self) -> bool:
+            """Single sign-on (OIDC) is set up: the web page then offers only SSO; scripts keep `Authorization: Bearer`."""
+            return getattr(app, "oidc", None) is not None
+
+        def _ip_ok(self) -> bool:
+            """Token requests only from LOREKEEPER_API_ALLOWED_IPS (empty = anywhere); see netacl.py."""
+            return netacl.ip_allowed(netacl.client_ip(self.client_address[0], self.headers))
 
         # -- single sign-on (optional OIDC, see oidc.py) -------------------------
         def _sid(self) -> str | None:
@@ -219,7 +230,11 @@ def make_handler(app: App):
                 if u.path in ("/", "/index.html"):
                     tok = (qs.get("token") or [""])[0]
                     if app.token and tok:
+                        if self._sso_on():
+                            return self._send(403, b"token login is off while single sign-on is on", "text/plain")
                         if hmac.compare_digest(tok, app.token):
+                            if not self._ip_ok():
+                                return self._send(403, b"the access token may not be used from your IP address", "text/plain")
                             return self._send(302, b"", "text/plain", {
                                 "Location": "/",
                                 "Set-Cookie": f"{COOKIE}={app.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"})
@@ -227,7 +242,8 @@ def make_handler(app: App):
                     if not self._authed():
                         if getattr(app, "oidc", None) is not None and "local" not in qs:
                             return self._send(302, b"", "text/plain", {"Location": "/auth/login"})
-                        return self._send(401, LOGIN.encode(), "text/html; charset=utf-8")
+                        page = LOGIN_SSO if self._sso_on() else LOGIN
+                        return self._send(401, page.encode(), "text/html; charset=utf-8")
                     return self._send(200, (static / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if u.path.startswith("/static/"):
                     name = u.path[len("/static/"):]
@@ -344,6 +360,9 @@ form{display:flex;gap:8px}input{padding:8px;border-radius:6px;border:1px solid #
 button{padding:8px 14px;border-radius:6px;border:0;background:#c33;color:#fff}</style>
 <form method=get action="/"><input name=token type=password placeholder="access token" autofocus>
 <button>Open</button></form>"""
+
+# With single sign-on on, the token box is gone: only the way in through the provider.
+LOGIN_SSO = LOGIN.split("<form")[0] + """<a href="/auth/login" style="padding:8px 14px;border-radius:6px;background:#c33;color:#fff;text-decoration:none">Sign in with single sign-on</a>"""
 
 
 def serve(cfg: Config, store: Store, client: OllamaClient, *, bind: str = "127.0.0.1", port: int = 8770,

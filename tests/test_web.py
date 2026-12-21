@@ -108,3 +108,82 @@ def test_index_job(web):
         time.sleep(0.1)
     assert job["state"] == "done" and job["results"][0]["unchanged"] == 2
     assert req(url, "/api/index", {"sources": ["nope"]})[0] == 400
+
+
+# ---------- token IP allowlist and token login off with SSO ----------
+class _SsoStub:
+    """Just enough of the OIDC client for the handler: nobody is signed in through it."""
+    cookie = "sso_session"
+    issuer = "https://sso.example.test/"
+
+    def user(self, sid):
+        return None
+
+    def session(self, sid):
+        return None
+
+
+def _raw_get(url, path, headers=None):
+    import http.client
+    host, port = url.removeprefix("http://").split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=10)
+    conn.request("GET", path, headers=headers or {})
+    r = conn.getresponse()
+    r.read()
+    return r.status, r
+
+
+def test_token_ip_allowlist(web, monkeypatch):
+    url, _ = web
+    monkeypatch.delenv("LOREKEEPER_API_ALLOWED_IPS", raising=False)
+    assert req(url, "/api/info")[0] == 200  # off by default
+    monkeypatch.setenv("LOREKEEPER_API_ALLOWED_IPS", "203.0.113.0/24")  # the test client is 127.0.0.1
+    assert req(url, "/api/info")[0] == 401
+    monkeypatch.setenv("LOREKEEPER_API_ALLOWED_IPS", "10.0.0.0/8, 127.0.0.1")
+    assert req(url, "/api/info")[0] == 200
+    monkeypatch.setenv("LOREKEEPER_API_ALLOWED_IPS", "not-an-ip")  # only bad entries: nobody
+    assert req(url, "/api/info")[0] == 401
+    # the ?token= login refuses an address outside the list too (403, no cookie)
+    monkeypatch.setenv("LOREKEEPER_API_ALLOWED_IPS", "203.0.113.0/24")
+    status, r = _raw_get(url, "/?token=s3cret")
+    assert status == 403 and r.getheader("Set-Cookie") is None
+
+
+def test_token_allowlist_proxy_header(web, monkeypatch):
+    url, _ = web
+    monkeypatch.setenv("LOREKEEPER_API_ALLOWED_IPS", "198.51.100.7")
+    monkeypatch.setenv("LOREKEEPER_TRUST_PROXY", "1")
+
+    def get(xff):
+        r = urllib.request.Request(url + "/api/info", headers={"Authorization": "Bearer s3cret", "X-Forwarded-For": xff})
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    assert get("1.2.3.4, 198.51.100.7") == 200  # last entry = added by the proxy
+    assert get("198.51.100.7, 1.2.3.4") == 401  # forged first entry
+    monkeypatch.delenv("LOREKEEPER_TRUST_PROXY")
+    assert get("1.2.3.4, 198.51.100.7") == 401  # header ignored without the option
+
+
+def test_web_token_login_is_off_with_sso(web):
+    url, app = web
+    status, r = _raw_get(url, "/?token=s3cret")
+    assert status == 302 and "lorekeeper_token=s3cret" in r.getheader("Set-Cookie")
+    app.oidc = _SsoStub()
+    try:
+        status, r = _raw_get(url, "/?token=s3cret")
+        assert status == 403 and r.getheader("Set-Cookie") is None
+        # a cookie from before is not accepted any more, the Bearer header for scripts is
+        assert _raw_get(url, "/api/info", {"Cookie": "lorekeeper_token=s3cret"})[0] == 401
+        assert req(url, "/api/info")[0] == 200
+        # the local login page shows only the SSO link, no token box
+        import urllib.request as ur
+        try:
+            ur.urlopen(url + "/?local=1", timeout=10)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode()
+            assert e.code == 401 and "/auth/login" in body and "type=password" not in body
+    finally:
+        app.oidc = None
